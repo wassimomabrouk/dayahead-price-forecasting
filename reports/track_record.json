@@ -1,9 +1,9 @@
 {
-  "forecast_hours": 1776,
+  "forecast_hours": 1800,
   "scored_hours": 1776,
-  "pending_hours": 0,
+  "pending_hours": 24,
   "mae": 36.34511259548084,
   "coverage": 0.75,
   "first_delivery": "2026-09-12 22:00:00+00:00",
-  "last_delivery": "2026-12-07 22:00:00+00:00"
+  "last_delivery": "2026-12-08 22:00:00+00:00"
 }
