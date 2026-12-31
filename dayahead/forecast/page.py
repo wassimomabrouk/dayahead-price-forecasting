@@ -117,7 +117,7 @@ def _svg_line_chart(x_labels, series, bands=None, width=880, height=300,
                      f'text-anchor="middle" font-size="11" fill="{MUTED}">'
                      f'{label}</text>')
 
-    parts.append(f'<text x="{pad_l - 8}" y="{pad_t - 14}" text-anchor="end" '
+    parts.append(f'<text x="2" y="{pad_t - 14}" text-anchor="start" '
                  f'font-size="11" fill="{MUTED}">{ylab}</text>')
     parts.append("</svg>")
     return "".join(parts)
@@ -138,6 +138,30 @@ def _load() -> tuple[pd.DataFrame, dict, dict]:
         with champ_path.open(encoding="utf-8") as f:
             champion = json.load(f)
     return log, summary, champion
+
+
+def skill_vs_yesterday(scored: pd.DataFrame) -> float | None:
+    """
+    Error reduction against repeating the previous day's price.
+
+    An MAE means little alone, because prices are far more volatile in some
+    months than others. The previous day's price is taken from the log
+    itself, so days that follow a gap are left out of both sides.
+    """
+    t = scored["delivery_hour_local"].dt.tz_convert(cfg.LOCAL_TZ)
+    day, hour = t.dt.tz_localize(None).dt.normalize(), t.dt.hour
+    y = pd.Series(scored["y_true"].to_numpy(dtype=float),
+                  index=pd.MultiIndex.from_arrays([day, hour]))
+    y = y[~y.index.duplicated()]
+    prev = y.reindex(pd.MultiIndex.from_arrays(
+        [day - pd.Timedelta(days=1), hour])).to_numpy()
+    ok = np.isfinite(prev)
+    if not ok.any():
+        return None
+    truth = scored["y_true"].to_numpy(dtype=float)[ok]
+    model = np.abs(truth - scored["y_pred"].to_numpy(dtype=float)[ok]).mean()
+    naive = np.abs(truth - prev[ok]).mean()
+    return float(1 - model / naive) if naive else None
 
 
 def build_page() -> str:
@@ -196,9 +220,14 @@ def build_page() -> str:
         )
 
     if summary.get("scored_hours"):
+        skill = skill_vs_yesterday(scored)
+        skill_html = "" if skill is None else (
+            f'<div><span class="n">{skill:.0%}</span><span class="l">lower '
+            f'error than repeating yesterday\'s prices</span></div>')
         stats = f"""
         <div class="stats">
           <div><span class="n">{summary['mae']:.1f}</span><span class="l">MAE, EUR/MWh</span></div>
+          {skill_html}
           <div><span class="n">{summary['coverage']:.0%}</span><span class="l">interval coverage, nominal 80%</span></div>
           <div><span class="n">{summary['scored_hours']:,}</span><span class="l">hours scored</span></div>
           <div><span class="n">{summary['pending_hours']:,}</span><span class="l">awaiting outturn</span></div>
@@ -216,10 +245,9 @@ def build_page() -> str:
             f"and solar forecasts and so cannot run live, scored on a "
             f"held-out year never used in development "
             f"MAE {locked['champion_mae']:.2f} EUR/MWh against "
-            f"{locked['backtest_mae']:.2f} in backtesting. Substituting "
-            f"realised inputs for published forecasts would improve it by "
-            f"{locked['leak_improvement_pct']:.0f}%, which is what the "
-            f"gate-closure constraint costs.</p>"
+            f"{locked['backtest_mae']:.2f} in backtesting. Without eighteen "
+            f"hours in which it diverged numerically, the figure is 18.33."
+            f"</p>"
         )
 
     return f"""<!DOCTYPE html>

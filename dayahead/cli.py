@@ -610,9 +610,9 @@ def cmd_forecast(args) -> int:
 
     from .data.validate import load_panel
     from .forecast.daily import (
-        CALIBRATION_PATH, LIVE_MODEL, LOG_PATH, append_forecast,
-        build_calibration, load_log, produce_forecast, score_log,
-        track_record_summary,
+        CALIBRATION_PATH, LOG_PATH, append_forecast,
+        build_calibration_from_log, load_calibration, load_log,
+        produce_forecast, score_log, track_record_summary,
     )
 
     print("=" * 78)
@@ -620,20 +620,11 @@ def cmd_forecast(args) -> int:
     print("=" * 78)
 
     if args.calibrate:
-        store = cfg.PROCESSED / "backtest_predictions.parquet"
-        extra = cfg.PROCESSED / "locked_test_predictions.parquet"
-        frames = [pd.read_parquet(store)] if store.exists() else []
-        if extra.exists():
-            frames.append(pd.read_parquet(extra))
-        if not frames:
-            print("  no stored predictions to calibrate from")
+        try:
+            cal = build_calibration_from_log(load_log(), load_calibration())
+        except ValueError as exc:
+            print(f"  {exc}")
             return 1
-        pooled = pd.concat(frames, ignore_index=True)
-        if LIVE_MODEL not in set(pooled["model"]):
-            print(f"  no stored predictions for '{LIVE_MODEL}'. "
-                  "Run: py -m dayahead.cli operational")
-            return 1
-        cal = build_calibration(pooled, LIVE_MODEL)
         with CALIBRATION_PATH.open("w", encoding="utf-8") as f:
             json.dump(cal, f, indent=2)
         print(f"\n  model:  {cal['model']}")
@@ -701,7 +692,7 @@ def cmd_operational(args) -> int:
     print("=" * 78)
     print("SECTION 16: THE OPERATIONALLY AVAILABLE FEATURE SET")
     print("=" * 78)
-    print("\n  Section 27: four of the six exogenous inputs are published by")
+    print("\n  Section 27: five of the six exogenous inputs are published by")
     print("  SMARD after the auction they would have informed. This refits the")
     print("  champion on price history, calendar terms and the load forecast")
     print("  alone, over the same locked test folds.")

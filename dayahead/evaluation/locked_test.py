@@ -63,7 +63,7 @@ def evaluate_operational(verbose: bool = True) -> pd.DataFrame:
     """
     Section 16. The champion on the feature set a live system can assemble.
 
-    Section 27 established that four of the six exogenous inputs are
+    Section 27 established that five of the six exogenous inputs are
     published by SMARD after the auction they would have informed. This
     refits the champion using only price history, calendar terms and the
     day-ahead load forecast, over the same locked test folds, so the gap

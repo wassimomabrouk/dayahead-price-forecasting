@@ -8,7 +8,7 @@ published.
 Which feature set
 -----------------
 
-The reduced one, from section 16. Section 27 established that four of the six
+The reduced one, from section 16. Section 27 established that five of the six
 exogenous inputs are published by SMARD after the auction they would have
 informed, so a live system cannot use them however good they are in a
 backtest. This module uses price history, calendar terms and the day-ahead
@@ -63,8 +63,10 @@ CALIBRATION_PATH = cfg.REPORTS / "calibration.json"
 # first eight scored days came to 0.708 against a nominal 0.80, which is what
 # that mismatch looks like.
 #
-# Section 16 stored out-of-sample predictions for this model over the locked
-# test year, so the corrections can be fitted on the right residuals.
+# Naming the right model was not enough. The section 16 predictions were
+# stored after calibration, so corrections fitted on them came out near zero
+# and the live intervals stayed uncalibrated until 31 December. They are now
+# fitted on this model's own live record; see build_calibration_from_log.
 LIVE_MODEL = "N-HiTS_operational"
 
 LOG_COLUMNS = [
@@ -87,6 +89,10 @@ def build_calibration(preds: pd.DataFrame, model: str,
     Same construction as section 10: for level q the correction is the q-th
     quantile of y - qhat_q. Fitted on the most recent window of stored
     predictions, all of which precede any forecast this file will produce.
+
+    `preds` must hold raw model output. Predictions that were already
+    calibrated leave nothing to correct, and the result is a correction near
+    zero that looks valid. The live job made that mistake; see section 29.
     """
     g = preds[preds["model"] == model].copy()
     g["timestamp"] = pd.to_datetime(g["timestamp"], utc=True)
@@ -113,6 +119,57 @@ def build_calibration(preds: pd.DataFrame, model: str,
     }
 
 
+def build_calibration_from_log(log: pd.DataFrame, current: dict | None,
+                               min_days: int = 30) -> dict:
+    """
+    Conformal corrections from the live model's own scored forecasts.
+
+    The log holds quantiles as published, with whatever correction was in
+    force at issuance already added. That correction is subtracted first, so
+    the fit sees what the model produced. Each calibration file therefore
+    keeps the corrections that came before it, with the time they started.
+
+    Published quantiles were also sorted after the shift. Undoing the shift
+    is exact unless sorting swapped two of them, which is rare and small.
+    """
+    g = _normalise(log)
+    g = g[(g["model"] == LIVE_MODEL) & g["y_true"].notna()
+          & g["y_pred"].notna()].copy()
+    days = g["delivery_hour_local"].dt.tz_convert(cfg.LOCAL_TZ).dt.date.nunique()
+    if days < min_days:
+        raise ValueError(f"{days} scored days for {LIVE_MODEL}, "
+                         f"{min_days} needed to calibrate")
+
+    past = []
+    if current:
+        past = list(current.get("history", []))
+        if current.get("model") == LIVE_MODEL:
+            past.append({"fitted_utc": current["fitted_utc"],
+                         "deltas": current["deltas"]})
+    past.sort(key=lambda e: pd.Timestamp(e["fitted_utc"]))
+
+    issued = pd.to_datetime(g["issued_utc"], utc=True, format="ISO8601")
+    y = g["y_true"].to_numpy(dtype=float)
+    deltas = {}
+    for q in QUANTILES:
+        applied = np.zeros(len(g))
+        for entry in past:
+            since = (issued >= pd.Timestamp(entry["fitted_utc"])).to_numpy()
+            applied[since] = entry["deltas"].get(str(q), 0.0)
+        raw = g[_qcol(q)].to_numpy(dtype=float) - applied
+        deltas[str(q)] = float(np.quantile(y - raw, q))
+
+    return {
+        "model": LIVE_MODEL,
+        "source": "live forecast log",
+        "fitted_utc": datetime.now(timezone.utc).isoformat(),
+        "n_days": int(days),
+        "n_rows": int(len(g)),
+        "deltas": deltas,
+        "history": past,
+    }
+
+
 def load_calibration() -> dict | None:
     if not CALIBRATION_PATH.exists():
         return None
@@ -123,7 +180,7 @@ def load_calibration() -> dict | None:
 # ------------------------------------------------------------- the next day
 # The exogenous series a live system can actually obtain before gate closure.
 # Section 27. Requiring all six here would make the job refuse every day,
-# because four of them arrive after the auction.
+# because five of them arrive after the auction.
 OPERATIONAL_EXOG = ["fc_load"]
 
 

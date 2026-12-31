@@ -1,114 +1,118 @@
 # Day-ahead electricity price forecasting, DE/LU
 
-Forecasting the hourly day-ahead auction price for the German and Luxembourg
-bidding zone, under the constraint that only information published before the
-noon auction may be used.
+Every morning before the noon auction, this project forecasts the next day's
+24 hourly electricity prices for Germany and Luxembourg. It uses only
+information that has been published by then.
 
-Eight years of data, eight models, a twelve-month held-out year opened once,
-and a daily forecast that has been running since September 2026.
+It started as a comparison of eight models on eight years of data. It became a
+live system, and running it changed the conclusions.
 
-**[Tomorrow's forecast, published daily](https://wassimomabrouk.github.io/dayahead-price-forecasting)**
+**[See the latest forecast and the track record](https://wassimomabrouk.github.io/dayahead-price-forecasting)**
 
----
+## Results at a glance
 
-## Two findings
-
-**The most accurate model cannot run.**
-
-Five of the six exogenous inputs it depends on (`fc_solar`, `fc_wind_on`,
-`fc_wind_off`, `fc_gen_total` and `fc_residual`) are published by SMARD
-*after* the price they would have been used to predict is already public.
-Only the day-ahead load forecast, `fc_load`, arrives in time. Measured directly on 11 September 2026: the load forecast for the
-next day appeared before 10:00, the auction cleared at 12:00, the price was
-published around 12:45, and the wind and solar forecasts arrived between 17:11
-and 18:11. Roughly five hours too late to be an input to the decision they
-describe.
-
-A backtest cannot see this. In a historical table every value is simply
-present and nothing records when it arrived. It surfaced on the first attempt
-to forecast a day that had not happened yet.
-
-`fc_residual` is the costly loss. It is load minus wind minus solar, so it
-inherits the delay of its components, and it was the single most physically
-meaningful feature in the project: it approximates where the market sits on
-the merit-order curve.
-
-Rebuilding the model on what genuinely arrives in time, price history,
-calendar terms and `fc_load`, costs **8.8%** on MAE, 18.33 to 19.95 EUR/MWh,
-and produces a system that runs every morning. The repository contains both,
-because the gap between them is the result.
-
-**A 17.7% better forecast earned no additional money.**
-
-Dispatching a 1 MW / 2 MWh battery on the champion's forecasts over the
-held-out year captured 89.0% of perfect-foresight arbitrage value. Dispatching
-on a naive baseline that repeats yesterday's prices captured 89.0% as well,
-58,391 EUR against 58,375 across a year.
-
-Arbitrage depends on correctly *ranking* the hours of a day, cheapest against
-dearest. It never uses the price level. A model can be substantially more
-accurate in absolute terms while selecting the same two troughs and the same
-two peaks as a naive rule.
-
-Which error metric matters is set by the decision, not by convention.
+- **28% lower error than repeating yesterday's prices**, measured live from 13
+  September to 31 December 2026. The held-out test had promised 27%.
+- **97 forecasts, all committed before their auction and never altered.** The
+  git history shows it.
+- **The most accurate model could not run.** Five of its six inputs are
+  published after the auction they were meant to inform.
+- **Better accuracy earned a battery nothing over a full year**, but about 13%
+  more than the naive rule in the live autumn and winter months.
 
 ---
 
-## Results, held-out year
+## Live results
 
-Twelve months, 2025-09 to 2026-08, never used in development. Opened once,
-with the champion and its calibration fixed beforehand.
-
-| model | MAE | RMSE | skill vs weekly naive | interval coverage |
-|---|---|---|---|---|
-| **N-HiTS, champion** | **23.45** | 129.97 | **0.320** | 0.821 |
-| daily naive baseline | 28.50 | 45.18 | 0.201 | 0.789 |
-| weekly naive baseline | 35.68 | 54.91 | 0.000 | 0.780 |
-
-Nominal interval coverage is 80%. The champion's 82.1% is the closest any
-model reached at any point in the project.
-
-The RMSE of 129.97 is inflated by eighteen hours in February where the model
-diverged numerically. Excluding them gives MAE 18.33 and RMSE 42.99. Both
-figures are reported; the headline is what the code produced on the day the
-held-out set was opened, and it was not rerun afterwards.
-
----
-
-## The constraint, and what it costs
-
-The rule: to forecast delivery day D, use only what was published before the
-auction for D cleared at noon on D-1. No realised outturn, no intraday
-revisions, no prices from D itself.
-
-Enforcement is structural rather than documentary. Every feature carries an
-availability timestamp assigned from market rules, and a test suite rejects
-any feature whose timestamp exceeds issuance, including one that injects a
-deliberately leaky column and requires it to fail.
-
-Three measurements bracket the constraint:
-
-| information set | MAE | |
+| | held-out year | live, Sep to Dec 2026 |
 |---|---|---|
-| realised outturn substituted for the forecasts | 18.75 | 20.0% better |
-| published day-ahead forecasts | 23.45 | reference |
-| only what arrives in time (`fc_load` alone) | 19.95 | 8.8% worse than matched full set |
+| model, MAE in EUR/MWh | 20.90 | 36.45 |
+| repeating yesterday's price, MAE | 28.50 | 50.67 |
+| error reduction | 27% | **28%** |
 
-The first figure is what a leaky implementation would report. The third is
-what a system that can actually run achieves. Most published work on this
-problem sits somewhere between without saying where.
+Prices were much more volatile in the live period, so both errors rose. The
+model's advantage stayed the same. The live columns use the 88 days whose
+previous day is also in the log. Over all 97 days the MAE is 35.64.
+
+**Where it fails.** On 3 December prices reached 937 EUR/MWh and the model
+expected 322 at most. It is also weaker at midday, with an MAE of 45 against
+32 in other hours, because it cannot see how much sun is coming.
+
+**The intervals were too narrow.** The 80% interval held 74% of outcomes. The
+cause was a bug: the calibration had been fitted on predictions that were
+already calibrated, so it corrected almost nothing. It is fixed for forecasts
+issued from January 2027, and the figures here do not benefit from it.
+
+Reproduce these numbers from the committed log, with no download:
+
+```bash
+python scripts/live_stats.py --until 2026-12-31
+```
 
 ---
 
-## Eight predictions, six wrong
+## Finding 1: the most accurate model cannot run
 
-`DESIGN.md` was written and committed before any model was fitted. It fixes
-the metrics, the fold structure, the regime boundaries, the selection rule and
-eight predictions about what would happen.
+The best model used six published forecasts as inputs. Five of them (`fc_solar`,
+`fc_wind_on`, `fc_wind_off`, `fc_gen_total` and `fc_residual`) appear on SMARD
+only after the price is already public. On 11 September 2026 the wind and
+solar forecasts for the next day arrived between 17:11 and 18:11, hours after
+the noon auction. Only the load forecast usually comes in time.
+
+A backtest cannot show this. In a historical table every value is present, and
+nothing records when it arrived. It surfaced on the first attempt to forecast
+a day that had not happened yet.
+
+Rebuilt on past prices, the calendar and the load forecast, the model's MAE on
+the same held-out hours goes from 18.33 to 19.95. That **8.8%** is the price of
+a model that can actually run.
+
+## Finding 2: accuracy and money are different things
+
+A 1 MW / 2 MWh battery buys in the cheapest hours and sells in the dearest. I
+fixed its rules in writing before computing any revenue.
+
+| share of the best possible revenue | model | yesterday's prices |
+|---|---|---|
+| held-out year, 330 days | 89.0% | 89.0% |
+| live, 88 days | **83.7%** | 74.0% |
+
+Over the held-out year, a 16% lower error earned nothing extra. The battery
+needs only the *ranking* of the hours, not the price level, and yesterday
+ranks them almost as well.
+
+The live months disagree. A likely reason is the season: in sunny months the
+cheap and expensive hours barely move from day to day, while in winter wind
+shifts them and a forecast helps. The held-out year shows the same pattern
+from November to February. I made that split after seeing the live result, so
+it is a hypothesis, not a proven effect.
+
+---
+
+## Held-out year
+
+Twelve months, September 2025 to August 2026, opened once after the model and
+its calibration were fixed.
+
+| model | MAE | lower error than weekly naive |
+|---|---|---|
+| **N-HiTS, all inputs** | **23.45** | **32%** |
+| daily naive | 28.01 | 19% |
+| weekly naive | 34.49 | |
+
+All three are scored on the same 7,920 hours. The model's figure includes
+eighteen hours in February in which it diverged numerically. Without them its
+MAE is 18.33. I kept 23.45 as the headline because it is what the code
+produced when the test was opened.
+
+## Eight predictions, five wrong
+
+`DESIGN.md` fixed the metrics, the folds, the selection rule and eight
+predictions before any model was fitted.
 
 | | prediction | outcome |
 |---|---|---|
-| 12.1 | held-out MAE exceeds backtest MAE | confirmed |
+| 12.1 | held-out error exceeds backtest error | confirmed |
 | 12.2 | plain ARIMA will not beat the weekly naive | **refuted** |
 | 12.3 | SARIMAX beats both baselines | confirmed |
 | 12.4 | LightGBM beats SARIMAX | **refuted** |
@@ -117,99 +121,80 @@ eight predictions about what would happen.
 | 12.7 | gradient boosting quantiles under-cover in the tails | **refuted** |
 | 12.8 | SARIMAX calibrates better than LightGBM | **refuted** |
 
-Each refutation is recorded with the mechanism that caused it. The most
-instructive is 12.4: gradient boosting on price levels collapsed during the
-2022 crisis because a tree cannot predict a value above the maximum it was
-trained on. True prices reached 871 EUR/MWh; predictions capped at 418.6.
-Predicting the difference from a naive baseline instead removes the ceiling
-and recovers most of the loss.
+The most instructive is 12.4. A tree cannot predict above the highest value it
+was trained on, so in the 2022 crisis LightGBM stopped at 418.6 EUR/MWh while
+prices reached 871. Predicting the difference from a naive forecast instead
+removed most of the problem.
 
----
+## What broke, and what it taught
 
-## Bugs, and how each was found
+Thirteen of the 110 live days have no forecast. Seven are missing because
+SMARD had not published the previous day's prices, one because the load
+forecast was late, and five because of my code or its hosting.
 
-None were caught by an error message. Every one surfaced as a number that did
-not fit.
-
-| defect | symptom | cost |
+| problem | how it showed | fix |
 |---|---|---|
-| Fixed 24-hour offsets in the lag features | 384 rows missing | broke every day after a DST transition |
-| State space models extended with missing values | bias of +31.9 EUR/MWh | day-ahead forecasts became month-long extrapolations |
-| N-HiTS skipping short DST days without advancing its history | 9.6% of the held-out year unpredicted | invisible: missing rows reduce the count, not the score |
-| Cached weekly blocks never refreshed | ingest reported success, fetched nothing | the daily job could never see new data |
-| A variant suffix missing from a lookup | half a year silently dropped | metrics computed on 4,320 rows instead of 8,664 |
+| A failed prediction was saved as 24 empty rows | the job was green, the chart was blank | the job stops on any missing value |
+| Two short data gaps added up to a refusal | every run of one day failed | the limit applies to the longest gap |
+| Scheduled runs started hours late | forecasts missed the auction | an external trigger |
+| An unpinned library changed overnight | code that worked the day before crashed | pinned versions |
+| Calibration fitted on calibrated predictions | coverage stuck at 74% | fitted on the live record |
+| Lag features used fixed 24-hour steps | 384 rows missing | calendar-day lags |
+| N-HiTS stopped after each clock change | 9.6% of the held-out year without a forecast | history always advances |
 
-Three of the five were invisible to the metrics, because absent predictions
-shrink the sample rather than degrade a score. Each now has a regression test.
+The common thread is that the worst failures looked like success. Missing
+forecasts make the sample smaller, not the score worse, so nothing looks wrong
+until someone counts the rows.
 
 ---
 
 ## Reproducing it
 
-Python 3.11 or later. No installation step; run from the repository root.
+Python 3.11 or later, run from the repository root.
 
 ```bash
-pip install -e ".[models,dev]" neuralforecast
+pip install -e ".[models,dev]" "pandas==2.3.3" "neuralforecast==3.2.2"
 
-python -m dayahead.cli ingest      # ~3,700 requests, cached and resumable
+python -m dayahead.cli ingest      # about 3,700 requests, cached and resumable
 python -m dayahead.cli validate    # assemble and check the panel
 python -m dayahead.cli features    # build and audit the feature matrix
 python -m dayahead.cli backtest --models all   # 59 folds, several hours
 python -m dayahead.cli conformal   # calibrate the intervals
 python -m dayahead.cli select      # apply the selection rule
-python -m dayahead.cli value       # battery arbitrage valuation
-python -m pytest                   # 102 tests
+python -m dayahead.cli value       # battery valuation
+python -m pytest                   # 117 tests
 ```
 
-The daily forecast, which is what the scheduled job runs:
-
-```bash
-python -m dayahead.cli forecast
-python -m dayahead.cli page
-```
-
-Data is public: Bundesnetzagentur SMARD, no authentication required.
-
----
-
-## Layout
+The scheduled job runs `ingest`, `validate`, `forecast` and `page`.
 
 ```
 dayahead/
-  config.py        paths, series registry, market constants
   data/            SMARD client, validation, panel assembly
   features/        feature construction and the gate closure filter
-  models/          naive, ARIMA/SARIMA/SARIMAX, LightGBM, N-HiTS
-  evaluation/      backtest harness, metrics, conformal calibration
-  value/           battery arbitrage valuation
+  models/          naive, ARIMA, SARIMA, SARIMAX, LightGBM, N-HiTS
+  evaluation/      backtest, metrics, conformal calibration
+  value/           battery valuation
   forecast/        daily run, track record, published page
-tests/             102 tests
+scripts/           live statistics
+tests/             117 tests
 reports/           every result, committed
-DESIGN.md          the full specification and every result in sequence
+DESIGN.md          the specification, then every result in order
 ```
 
-`DESIGN.md` is the substance. It was frozen before modelling, and results were
-appended in sequence without editing what came before, including the parts
-that turned out to be wrong.
-
----
+`DESIGN.md` was written before modelling. Results were added in order, and
+sections that turned out wrong are marked with a pointer to the correction
+rather than rewritten. Section 29 covers live operation and corrects several
+earlier statements.
 
 ## Limitations
 
-The dispatch rule in the valuation is deliberately simple: one cycle a day, no
-degradation, no grid fees, no imbalance exposure, no intraday market. It
-measures the relative value of forecast information, not a profit and loss.
-
-Conformal calibration corrects the average and cannot correct the shape of an
-interval. During the 2022 crisis no model reached nominal coverage, the best
-being 75.3%. These intervals are trustworthy in a market resembling the recent
-past and are not trustworthy through a structural break.
-
-The champion is beaten by both naive baselines on negative-price hours, MAE
-60.27 against 40.11, and that subset has grown from 1.2% of hours in 2018 to
-7.3% in 2026. The failure is inherited from the accuracy of the driver
-forecasts rather than produced by the model, but it is the fastest-growing
-part of the problem.
+- The live record covers one autumn and early winter, not a full year.
+- The system depends on a single price source. When SMARD is late, there is no
+  forecast. A second source is the most useful next step.
+- The battery is simplified: one cycle a day, no wear, no grid fees and no
+  intraday trading. It compares forecasts and is not a profit estimate.
+- The model has no view of wind or sun, so extreme days and midday price drops
+  are its weak spots.
 
 ---
 

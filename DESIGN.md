@@ -985,6 +985,9 @@ Section 12 opens it once.
 
 ## 24. Section 12: the locked test result
 
+> **Corrected by section 29.** The 20.0% leak figure, and the explanations
+> that rest on it, are withdrawn there.
+
 Opened once, on 10 September 2026. Champion, calibration method, metrics and
 split protocol were all fixed beforehand and are recorded in sections 6, 7,
 11 and 22. 8,757 delivery hours, 2025-09 to 2026-08, twelve monthly folds
@@ -1251,6 +1254,9 @@ illustrative.
 
 ## 26. Section 13 result: the forecast advantage is worth nothing here
 
+> **Qualified by section 29.** The result holds over the held-out year as a
+> whole, but not in every season.
+
 Battery arbitrage over the locked test year, under the specification fixed in
 section 25 before any figure was computed. Settled at realised prices.
 
@@ -1457,6 +1463,8 @@ recorded here so that it is not quietly elided later.
 
 ## 28. Section 16 result: what the constraint costs
 
+> **Corrected by section 29**, on the publication times and the 20.0% figure.
+
 ### The publication timeline, measured
 
 Section 27 recorded that the renewable forecasts arrive after the auction.
@@ -1567,3 +1575,173 @@ Neither replaces the other. A project reporting only the first would be
 describing a system that has never produced a forecast for a day that had not
 already happened. A project reporting only the second would have no measure of
 what the constraint costs.
+
+---
+
+## 29. Live operation, 13 September to 31 December 2026
+
+The project closes on the last delivery day of 2026. The daily job keeps
+running, but the figures here are fixed at that date and come from the
+committed log alone:
+
+    python scripts/live_stats.py --until 2026-12-31
+
+The model is the section 16 one: price history, calendar terms and the load
+forecast.
+
+### Is the record trustworthy
+
+Checked against the git history of `reports/forecast_log.csv`, 450 committed
+versions:
+
+- 97 delivery days were forecast out of 110. All 97 were first committed
+  before the noon auction that set their prices. The tightest margin between
+  issuance and the auction was eight minutes.
+- No forecast value changed after it was first committed.
+- 96 rows were removed, for 15 September, 11 October, 21 and 22 November. All
+  were empty: the job had failed and logged 24 missing values as a forecast.
+
+### Accuracy
+
+An MAE from one season cannot be compared with an MAE from another, because
+prices were far more volatile in this period than in the held-out year. The
+error of a naive rule moves with that volatility, so the comparison to read is
+the one against repeating the previous day's price (B2). It uses the 88 days
+whose previous day is also in the log.
+
+| | held-out year | live |
+|---|---|---|
+| operational model, MAE | 20.90 | 36.45 |
+| B2 daily naive, MAE | 28.50 | 50.67 |
+| error reduction | 27% | **28%** |
+
+**The skill measured offline held up live.** The absolute error rose by three
+quarters and so did the naive rule's. The model beat B2 on 72% of days, and
+the mean daily gain was 14.2 EUR/MWh with a 95% interval of 7.3 to 21.7,
+resampling blocks of five days. Over all 97 days the MAE is 35.64. The
+held-out figures are on almost, not exactly, the same hours: 8,664 and 8,757.
+
+| month | days | MAE | reduction vs B2 | coverage |
+|---|---|---|---|---|
+| September | 13 | 36.09 | 34% | 0.760 |
+| October | 29 | 33.69 | 22% | 0.684 |
+| November | 25 | 27.72 | 40% | 0.813 |
+| December | 30 | 43.95 | 23% | 0.724 |
+
+**One day dominates December.** On 3 December prices reached 937 EUR/MWh. The
+model's median peaked at 322 and its 90th percentile at 412, so the day's MAE
+was 296. Without that day the overall MAE is 32.93. A model that sees only
+past prices and expected load has no way to anticipate a day like that.
+
+**The midday weakness persists.** Between 10:00 and 16:00 the MAE is 45.0,
+against 31.8 in other hours. In the few hours that cleared at 5 EUR/MWh or
+below, the model lost to B2: 37.2 against 33.0, on 13 days.
+
+### Coverage, and a calibration that never happened
+
+The 80% interval contained the outturn 74.0% of the time, with a 95% interval
+of 67.8% to 79.8%.
+
+The reason was a defect. The conformal corrections in
+`reports/calibration.json` were fitted on `locked_test_predictions.parquet`,
+which stores predictions *after* calibration. There was almost nothing left to
+correct: the fitted shifts were between 0.3 and 1.1 EUR/MWh, on intervals
+about 98 wide. On 24 September the file was refitted for the right model,
+still on calibrated predictions, and coverage did not move. The live intervals
+were in effect the model's raw output, while the page called them calibrated.
+
+The corrections are now fitted on the live model's own scored forecasts, with
+the earlier correction removed first. Applied only forward in time, each day
+using the days before it, this would have raised coverage from 74.3% to 78.6%
+over the 75 days it could be tested on, with intervals 11% wider. Pinball loss
+did not improve. The refitted file applies from the first forecast issued
+after 31 December, so no figure above benefits from it.
+
+### The battery, revisited
+
+Section 26 found that the champion's better accuracy earned nothing: 89.0% of
+perfect-foresight value for the model and for B2 alike. The same battery and
+the same rule A on 88 live days give a different answer.
+
+| | revenue, EUR per MW | share of perfect |
+|---|---|---|
+| perfect foresight | 17,181 | 100% |
+| operational model | 14,383 | **83.7%** |
+| B2 daily naive | 12,722 | 74.0% |
+
+The model earned 18.9 EUR per day more, 95% interval 4.5 to 32.5. The held-out
+figure was -0.05 per day, interval -7.6 to 6.6.
+
+Splitting section 26 by season shows where the difference may come from:
+
+| held-out year | days | champion | B2 |
+|---|---|---|---|
+| November to February | 120 | 80.8% | 63.0% |
+| other months | 210 | 90.6% | 94.1% |
+
+The zero in section 26 was two opposite effects cancelling. A plausible
+mechanism is that in sunny months the cheapest and dearest hours fall at the
+same times every day, so yesterday already gives the right ranking and there
+is nothing to add. In winter wind moves them around, and a forecast helps.
+
+This split was made after seeing the live result, it covers one winter, and
+the held-out champion is not the model that runs live. It is a hypothesis that
+fits both periods, not a finding with the standing of the pre-committed ones.
+What is established is narrower: section 26 does not generalise to every
+season.
+
+### The thirteen missing days
+
+| delivery day | cause | avoidable in code |
+|---|---|---|
+| 14 Sep | previous day's price not published | no |
+| 15 Sep | gap in the history made the model return nothing | yes |
+| 16 Sep, 22 Sep | GitHub's scheduler ran hours late | yes |
+| 25 Sep | load forecast still absent at 11:24 | no |
+| 7 Oct | unpinned install brought in pandas 3 | yes |
+| 11 Oct | previous day's price not published | no |
+| 21, 22 Nov | previous day's price not published | no |
+| 23 Nov | gap limit counted all gaps together, not the longest | yes |
+| 25, 26 Nov, 20 Dec | previous day's price not published | no |
+
+**The data source was the main limit.** SMARD left the prices of at least
+seven delivery days unpublished when the next forecast was due. The five that
+can be timed from the log appeared two to six days late. Seven of the thirteen
+missing days follow directly from that, and no change to the model or the
+scheduler would have saved them. A second price source would.
+
+**The failures that cost most looked like success.** Four days were logged as
+24 empty rows by jobs that finished green. The job now stops when a forecast
+has a missing value, and skips with a stated reason when the previous day's
+price is absent. Between 25 November and 20 December it did so three times and
+logged nothing false.
+
+**Scheduled is not punctual.** GitHub's scheduled runs started three to six
+hours late in September. An external service now calls the workflow at 10:30,
+11:00, 11:30 and 11:50 Berlin time, and those calls start within seconds.
+
+### Corrections to earlier sections
+
+- **Sections 24 and 28, the 20.0% leak figure, is withdrawn.** It compared
+  18.75 with realised inputs against the champion's 23.45, which contains the
+  eighteen hours of numerical divergence in February. In the other eleven
+  months the mean monthly MAE is 18.59 with realised inputs and 17.84 without.
+  Substituting outturn bought nothing measurable. For the same reason, the
+  statements that the champion's midday and negative-price errors came from
+  its input forecasts, and that training on the crisis period was harmful, are
+  not supported: both rest on comparisons that include those hours.
+- **Section 27 counts four unavailable inputs. It is five of six.** Residual
+  load is load minus wind and solar, so it arrives with them.
+- **Section 28 lists the load forecast "by 10:00" and the price at "12:45".**
+  Neither was observed. The load forecast was present at the first check, late
+  that morning, and the price at the first check after the auction. The window
+  for wind and solar, 17:11 to 18:11, was observed.
+- **Section 26 gives the champion's MAE advantage over B2 as 17.7%.** On the
+  7,920 hours both cover it is 16.3%.
+
+### What would come next
+
+A second price source is the change with the clearest payoff. After that, a
+wind and solar forecast that exists before noon, taken from a weather model
+rather than from SMARD, would address the midday error directly. Neither is
+part of this project.
