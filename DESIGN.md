@@ -1720,6 +1720,31 @@ logged nothing false.
 hours late in September. An external service now calls the workflow at 10:30,
 11:00, 11:30 and 11:50 Berlin time, and those calls start within seconds.
 
+### Smaller points, for the record
+
+**The gaps are SMARD's.** On 22 November the price chart on smard.de itself
+showed no line for 20 and 21 November, and on 24 November it stopped at the
+end of the 23rd. The pipeline had downloaded exactly what existed.
+
+**The gaps are not simply a weekend effect.** The first ones, 13 September
+and 10 October, fell on a Sunday and a Saturday, which suggested one. Of the
+seven days now known, four are weekend days and three are not. Seven cases
+are too few to decide it.
+
+**Three more defects, each with a fix and a regression test.** None cost a
+day of the record.
+
+- Ingestion skipped any weekly block already on disk, so the current week was
+  frozen at its first download while the summary reported success. The newest
+  blocks are now always downloaded again. The window grew from two weeks to
+  six after SMARD was seen filling gaps days later.
+- The first section 16 run reported metrics on 4,320 hours instead of 8,664,
+  because a model name was missing from the list that links variants to their
+  calibration history. An unknown name now raises an error.
+- On 17 September the log mixed text and timestamps and the job crashed after
+  producing the forecast but before saving it. A corrected run saved the day
+  eight minutes before the auction, which is the tightest margin above.
+
 ### Corrections to earlier sections
 
 - **Sections 24 and 28, the 20.0% leak figure, is withdrawn.** It compared

@@ -90,12 +90,16 @@ jobs:
         # either should be a deliberate change: bump the versions, run the
         # tests, push.
         #
-        # Indirect dependencies, torch, numpy and lightning among them, are
+        # numpy is held below 2.6. It warns that the way pandas 2.3.3 builds
+        # time differences will become an error, and pandas is pinned here, so
+        # a later numpy could stop every run without a change to the code.
+        #
+        # Other indirect dependencies, torch and lightning among them, are
         # still free to move. The next step prints exactly what was
         # installed, so a full lock file can be built from a known-good run.
         run: |
           python -m pip install --upgrade pip
-          pip install "pandas==2.3.3" "neuralforecast==3.2.2" pyarrow statsmodels lightgbm scikit-learn
+          pip install "pandas==2.3.3" "neuralforecast==3.2.2" "numpy<2.6" pyarrow statsmodels lightgbm scikit-learn
 
       - name: Record the environment
         # Every installed package and its version, written to the log. When a
